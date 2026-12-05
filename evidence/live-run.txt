@@ -1,0 +1,147 @@
+房态接口 · 真实 HTTP 运行记录
+时间：2026-12-06T06:05:57+08:00
+服务：python -m uvicorn app.main:app（本机 127.0.0.1:5792）
+数据库：PostgreSQL 16.9，Alembic 0001_space_units，app.seed 写入 3F/4F 演示数据
+
+== 健康探针 ==
+GET /healthz -> 200 {"status":"ok","version":"1.0.0"}
+GET /readyz  -> 200 {"status":"ready","version":"1.0.0"}
+
+== 1) 员工查询 3F 房态 ==
+GET /api/space/occupancy-map?floor=3F
+Authorization: Bearer emp-demo-token
+HTTP 200
+ETag: "53c536da66309175734145af10ce17ff"
+Cache-Control: private, max-age=10
+X-Request-Id: cbf16086019645bfb1c56bf73f4e19b4
+
+plan: {"background_url": "/static/plans/demo-3f-v3.svg", "checksum": "demo-3f-v3", "floor_id": "d54454cc-8314-4a25-9413-3234f27f5f3a", "height": 1600, "id": "ab0bde2a-2748-4d3c-861a-ef26d3959db3", "unit": "mm", "version": 3, "width": 2400}
+bounds: {"max_x": 1240.0, "max_y": 780.0, "min_x": 120.0, "min_y": 200.0}
+summary: {"by_status": {"disabled": 1, "expiring": 2, "leased": 2, "maintenance": 1, "reserved": 1, "vacant": 3}, "expiring": 2, "kind": {"unit": 2, "workstation": 8}, "stale_geometry": 0, "total": 10}
+
+code       kind         status        tenant.short_name  lease.ends_on  geometry(x,y,w,h,rotation,shape)
+U-301      unit         vacant        -                 -             (120,200,520,360,0,rect)
+U-302      unit         leased        星海数科              2027-06-04    (720,200,520,360,0,rect)
+W-311      workstation  expiring      星海数科              2026-12-20    (140,680,90,70,0,rect)
+W-312      workstation  expiring      云栖设计              2027-01-05    (270,680,90,70,0,rect)
+W-313      workstation  leased        云栖设计              2027-04-05    (400,680,90,70,0,rect)
+W-314      workstation  maintenance   星海数科              2027-08-03    (530,680,90,70,0,rect)
+W-315      workstation  disabled      -                 -             (660,680,90,70,0,rect)
+W-316      workstation  reserved      -                 -             (790,680,90,70,0,rect)
+W-317      workstation  vacant        -                 -             (920,680,90,70,15,rect)
+W-318      workstation  vacant        -                 -             (1060,660,140,120,0,polygon)
+
+expiring 样例（验收 1）：
+{
+  "code": "W-311",
+  "lease": {
+    "contract_no": "HT-DEMO-0311",
+    "days_to_expiry": 14,
+    "ends_on": "2026-12-20",
+    "id": "871985a2-b490-4cb6-a58c-773be980b395",
+    "starts_on": "2026-02-09"
+  },
+  "status": "expiring",
+  "status_label": "30 天内到期",
+  "tenant": {
+    "id": "ff2b6bcf-d8f2-4408-85ee-8c75b12689c6",
+    "short_name": "星海数科"
+  }
+}
+
+geometry 样例（验收 2）：
+{"height": 360, "polygon": null, "rotation": 0, "shape": "rect", "width": 520, "x": 120, "y": 200, "z_index": 0}
+
+floor='3' -> HTTP 200, floor.label=3F, total=10
+floor='03F' -> HTTP 200, floor.label=3F, total=10
+floor='3层' -> HTTP 200, floor.label=3F, total=10
+
+== 2) ETag 条件请求 ==
+If-None-Match: "53c536da66309175734145af10ce17ff"
+HTTP 304, body=b'', ETag="53c536da66309175734145af10ce17ff"
+
+== 3) 会员身份访问（验收 3）==
+Authorization: Bearer member-demo-token
+HTTP 403
+{"error":{"code":"forbidden_member_portal","message":"该接口仅对员工开放，会员端与外部账号无权访问"},"request_id":"8dc041e7fc164d8cadb2c4bbe11a1bc6"}
+
+== 4) 无令牌 ==
+HTTP 401（WWW-Authenticate: Bearer realm="space-occupancy"）
+{"error":{"code":"unauthorized","message":"缺少访问令牌"},"request_id":"6d87c766e6cb4d71bce9e2ab5f15afba"}
+
+== 5) 不存在的楼层 ==
+GET ?floor=9F -> HTTP 404
+{"error":{"code":"floor_not_found","message":"该场馆下没有这个楼层","details":{"floor":"9F","site_id":"0f0e0d0c-0b0a-4a4a-8a8a-000000000002"}},"request_id":"5735a6af61da4d1fb64803a8ac890f54"}
+
+== 6) 伪造令牌 ==
+HTTP 401
+{"error":{"code":"invalid_token","message":"令牌无效或已过期"},"request_id":"c849db65514e4aceb9cbe1616ce107b1"}
+
+== 7) 4F（楼层隔离）==
+HTTP 200, codes=['W-401']
+
+== 8) OpenAPI 片段 ==
+{
+  "get": {
+    "tags": [
+      "space"
+    ],
+    "summary": "按楼层查询房态（空间单元与工位）",
+    "description": "返回指定楼层全部空间单元与工位的当前状态，坐标直接取自该楼层当前版本的平面图，可用于前端直接渲染。仅员工身份可访问；会员身份返回 403。\n\n状态优先级：disabled > maintenance > expiring（30 天内到期）> leased > reserved > vacant。",
+    "operationId": "occupancy_map_api_space_occupancy_map_get",
+    "parameters": [
+      {
+        "name": "floor",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "description": "楼层：3 / 3F / 03F / 3层 / B1",
+          "examples": [
+            "3F"
+          ],
+          "title": "Floor"
+        },
+        "description": "楼层：3 / 3F / 03F / 3层 / B1"
+      },
+      {
+        "name": "site_id",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "场馆 ID；身份只绑一个场馆时可省略",
+          "title": "Site Id"
+        },
+        "description": "场馆 ID；身份只绑一个场馆时可省略"
+      }
+    ],
+    "responses": {
+      "200": {
+        "description": "Successful Response",
+        "content": {
+          "application/json": {
+            "schema": {}
+          }
+        }
+      },
+      "422": {
+        "description": "Validation Error",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/HTTPValidationError"
+            }
+          }
+        }
+      }
+    }
+  }
+}
