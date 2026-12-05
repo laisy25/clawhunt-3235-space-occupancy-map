@@ -1,0 +1,203 @@
+房态接口 · 真实 PostgreSQL 库结构与约束
+
+PostgreSQL 16.9；alembic_version = 0001_space_units
+
+== alembic_version ==
+  version_num          character varying          null=NO
+  CONSTRAINT alembic_version_pkc: PRIMARY KEY (version_num)
+  INDEX alembic_version_pkc: CREATE UNIQUE INDEX alembic_version_pkc ON public.alembic_version USING btree (version_num)
+  rows: 1
+
+== floor_plans ==
+  id                   uuid                       null=NO
+  org_id               uuid                       null=NO
+  site_id              uuid                       null=NO
+  floor_id             uuid                       null=NO
+  version              integer                    null=NO default 1
+  width                integer                    null=NO
+  height               integer                    null=NO
+  unit                 character varying          null=NO default 'mm'::character varying
+  background_url       character varying          null=YES
+  checksum             character varying          null=YES
+  is_current           boolean                    null=NO default true
+  created_at           timestamp with time zone   null=NO default now()
+  created_by           uuid                       null=YES
+  updated_at           timestamp with time zone   null=NO default now()
+  deleted_at           timestamp with time zone   null=YES
+  CONSTRAINT ck_floor_plans_canvas_positive: CHECK (((width > 0) AND (height > 0)))
+  CONSTRAINT floor_plans_floor_id_fkey: FOREIGN KEY (floor_id) REFERENCES floors(id) ON DELETE CASCADE
+  CONSTRAINT floor_plans_pkey: PRIMARY KEY (id)
+  CONSTRAINT uq_floor_plans_floor_version: UNIQUE (floor_id, version)
+  INDEX floor_plans_pkey: CREATE UNIQUE INDEX floor_plans_pkey ON public.floor_plans USING btree (id)
+  INDEX ix_floor_plans_org_id: CREATE INDEX ix_floor_plans_org_id ON public.floor_plans USING btree (org_id)
+  INDEX ix_floor_plans_site_id: CREATE INDEX ix_floor_plans_site_id ON public.floor_plans USING btree (site_id)
+  INDEX uq_floor_plans_current: CREATE UNIQUE INDEX uq_floor_plans_current ON public.floor_plans USING btree (floor_id) WHERE (is_current AND (deleted_at IS NULL))
+  INDEX uq_floor_plans_floor_version: CREATE UNIQUE INDEX uq_floor_plans_floor_version ON public.floor_plans USING btree (floor_id, version)
+  rows: 2
+
+== floors ==
+  id                   uuid                       null=NO
+  org_id               uuid                       null=NO
+  site_id              uuid                       null=NO
+  level                integer                    null=NO
+  label                character varying          null=NO
+  name                 character varying          null=YES
+  created_at           timestamp with time zone   null=NO default now()
+  created_by           uuid                       null=YES
+  updated_at           timestamp with time zone   null=NO default now()
+  deleted_at           timestamp with time zone   null=YES
+  CONSTRAINT ck_floors_level_range: CHECK (((level >= '-5'::integer) AND (level <= 200)))
+  CONSTRAINT floors_pkey: PRIMARY KEY (id)
+  CONSTRAINT uq_floors_site_level: UNIQUE (site_id, level)
+  INDEX floors_pkey: CREATE UNIQUE INDEX floors_pkey ON public.floors USING btree (id)
+  INDEX ix_floors_org_id: CREATE INDEX ix_floors_org_id ON public.floors USING btree (org_id)
+  INDEX ix_floors_site_id: CREATE INDEX ix_floors_site_id ON public.floors USING btree (site_id)
+  INDEX uq_floors_site_level: CREATE UNIQUE INDEX uq_floors_site_level ON public.floors USING btree (site_id, level)
+  rows: 2
+
+== leases ==
+  id                   uuid                       null=NO
+  org_id               uuid                       null=NO
+  site_id              uuid                       null=NO
+  space_id             uuid                       null=NO
+  tenant_id            uuid                       null=NO
+  contract_no          character varying          null=YES
+  starts_on            date                       null=NO
+  ends_on              date                       null=NO
+  status               character varying          null=NO default 'active'::character varying
+  monthly_fee_fen      integer                    null=YES
+  created_at           timestamp with time zone   null=NO default now()
+  created_by           uuid                       null=YES
+  updated_at           timestamp with time zone   null=NO default now()
+  deleted_at           timestamp with time zone   null=YES
+  CONSTRAINT ck_leases_fee_nonnegative: CHECK (((monthly_fee_fen IS NULL) OR (monthly_fee_fen >= 0)))
+  CONSTRAINT ck_leases_period: CHECK ((ends_on >= starts_on))
+  CONSTRAINT ck_leases_status: CHECK (((status)::text = ANY ((ARRAY['active'::character varying, 'terminated'::character varying, 'expired'::character varying])::text[])))
+  CONSTRAINT leases_pkey: PRIMARY KEY (id)
+  CONSTRAINT leases_space_id_fkey: FOREIGN KEY (space_id) REFERENCES space_units(id) ON DELETE CASCADE
+  CONSTRAINT leases_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT
+  INDEX ix_leases_org_id: CREATE INDEX ix_leases_org_id ON public.leases USING btree (org_id)
+  INDEX ix_leases_site_ends_on: CREATE INDEX ix_leases_site_ends_on ON public.leases USING btree (site_id, ends_on)
+  INDEX ix_leases_site_id: CREATE INDEX ix_leases_site_id ON public.leases USING btree (site_id)
+  INDEX leases_pkey: CREATE UNIQUE INDEX leases_pkey ON public.leases USING btree (id)
+  INDEX uq_leases_active_space: CREATE UNIQUE INDEX uq_leases_active_space ON public.leases USING btree (space_id) WHERE (((status)::text = 'active'::text) AND (deleted_at IS NULL))
+  rows: 5
+
+== organizations ==
+  id                   uuid                       null=NO
+  name                 character varying          null=NO
+  code                 character varying          null=NO
+  created_at           timestamp with time zone   null=NO default now()
+  created_by           uuid                       null=YES
+  updated_at           timestamp with time zone   null=NO default now()
+  deleted_at           timestamp with time zone   null=YES
+  CONSTRAINT organizations_code_key: UNIQUE (code)
+  CONSTRAINT organizations_pkey: PRIMARY KEY (id)
+  INDEX organizations_code_key: CREATE UNIQUE INDEX organizations_code_key ON public.organizations USING btree (code)
+  INDEX organizations_pkey: CREATE UNIQUE INDEX organizations_pkey ON public.organizations USING btree (id)
+  rows: 1
+
+== reservations ==
+  id                   uuid                       null=NO
+  org_id               uuid                       null=NO
+  site_id              uuid                       null=NO
+  space_id             uuid                       null=NO
+  tenant_id            uuid                       null=YES
+  prospect_name        character varying          null=YES
+  status               character varying          null=NO default 'held'::character varying
+  expires_at           timestamp with time zone   null=NO
+  note                 character varying          null=YES
+  created_at           timestamp with time zone   null=NO default now()
+  created_by           uuid                       null=YES
+  updated_at           timestamp with time zone   null=NO default now()
+  deleted_at           timestamp with time zone   null=YES
+  CONSTRAINT ck_reservations_status: CHECK (((status)::text = ANY ((ARRAY['held'::character varying, 'confirmed'::character varying, 'cancelled'::character varying, 'expired'::character varying])::text[])))
+  CONSTRAINT reservations_pkey: PRIMARY KEY (id)
+  CONSTRAINT reservations_space_id_fkey: FOREIGN KEY (space_id) REFERENCES space_units(id) ON DELETE CASCADE
+  CONSTRAINT reservations_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE SET NULL
+  INDEX ix_reservations_expires_at: CREATE INDEX ix_reservations_expires_at ON public.reservations USING btree (expires_at)
+  INDEX ix_reservations_org_id: CREATE INDEX ix_reservations_org_id ON public.reservations USING btree (org_id)
+  INDEX ix_reservations_site_id: CREATE INDEX ix_reservations_site_id ON public.reservations USING btree (site_id)
+  INDEX reservations_pkey: CREATE UNIQUE INDEX reservations_pkey ON public.reservations USING btree (id)
+  INDEX uq_reservations_held_space: CREATE UNIQUE INDEX uq_reservations_held_space ON public.reservations USING btree (space_id) WHERE (((status)::text = 'held'::text) AND (deleted_at IS NULL))
+  rows: 1
+
+== sites ==
+  id                   uuid                       null=NO
+  org_id               uuid                       null=NO
+  site_id              uuid                       null=NO
+  name                 character varying          null=NO
+  code                 character varying          null=NO
+  timezone             character varying          null=NO default 'Asia/Shanghai'::character varying
+  address              character varying          null=YES
+  created_at           timestamp with time zone   null=NO default now()
+  created_by           uuid                       null=YES
+  updated_at           timestamp with time zone   null=NO default now()
+  deleted_at           timestamp with time zone   null=YES
+  CONSTRAINT sites_pkey: PRIMARY KEY (id)
+  CONSTRAINT uq_sites_org_code: UNIQUE (org_id, code)
+  INDEX ix_sites_org_id: CREATE INDEX ix_sites_org_id ON public.sites USING btree (org_id)
+  INDEX ix_sites_site_id: CREATE INDEX ix_sites_site_id ON public.sites USING btree (site_id)
+  INDEX sites_pkey: CREATE UNIQUE INDEX sites_pkey ON public.sites USING btree (id)
+  INDEX uq_sites_org_code: CREATE UNIQUE INDEX uq_sites_org_code ON public.sites USING btree (org_id, code)
+  rows: 1
+
+== space_units ==
+  id                   uuid                       null=NO
+  org_id               uuid                       null=NO
+  site_id              uuid                       null=NO
+  floor_id             uuid                       null=NO
+  plan_id              uuid                       null=NO
+  code                 character varying          null=NO
+  name                 character varying          null=YES
+  kind                 character varying          null=NO
+  lifecycle_status     character varying          null=NO default 'active'::character varying
+  capacity             integer                    null=YES
+  attributes           jsonb                      null=NO default '{}'::jsonb
+  x                    integer                    null=NO
+  y                    integer                    null=NO
+  width                integer                    null=NO
+  height               integer                    null=NO
+  rotation             integer                    null=NO default 0
+  shape                character varying          null=NO default 'rect'::character varying
+  polygon              jsonb                      null=YES
+  z_index              integer                    null=NO default 0
+  created_at           timestamp with time zone   null=NO default now()
+  created_by           uuid                       null=YES
+  updated_at           timestamp with time zone   null=NO default now()
+  deleted_at           timestamp with time zone   null=YES
+  CONSTRAINT ck_space_units_kind: CHECK (((kind)::text = ANY ((ARRAY['unit'::character varying, 'workstation'::character varying])::text[])))
+  CONSTRAINT ck_space_units_lifecycle: CHECK (((lifecycle_status)::text = ANY ((ARRAY['active'::character varying, 'maintenance'::character varying, 'disabled'::character varying])::text[])))
+  CONSTRAINT ck_space_units_polygon_matches_shape: CHECK (((((shape)::text = 'rect'::text) AND (polygon IS NULL)) OR (((shape)::text = 'polygon'::text) AND (polygon IS NOT NULL))))
+  CONSTRAINT ck_space_units_rotation_range: CHECK (((rotation >= 0) AND (rotation < 360)))
+  CONSTRAINT ck_space_units_shape: CHECK (((shape)::text = ANY ((ARRAY['rect'::character varying, 'polygon'::character varying])::text[])))
+  CONSTRAINT ck_space_units_size_positive: CHECK (((width > 0) AND (height > 0)))
+  CONSTRAINT space_units_floor_id_fkey: FOREIGN KEY (floor_id) REFERENCES floors(id) ON DELETE CASCADE
+  CONSTRAINT space_units_pkey: PRIMARY KEY (id)
+  CONSTRAINT space_units_plan_id_fkey: FOREIGN KEY (plan_id) REFERENCES floor_plans(id) ON DELETE RESTRICT
+  CONSTRAINT uq_space_units_floor_code: UNIQUE (floor_id, code)
+  INDEX ix_space_units_org_id: CREATE INDEX ix_space_units_org_id ON public.space_units USING btree (org_id)
+  INDEX ix_space_units_site_floor: CREATE INDEX ix_space_units_site_floor ON public.space_units USING btree (site_id, floor_id)
+  INDEX ix_space_units_site_id: CREATE INDEX ix_space_units_site_id ON public.space_units USING btree (site_id)
+  INDEX space_units_pkey: CREATE UNIQUE INDEX space_units_pkey ON public.space_units USING btree (id)
+  INDEX uq_space_units_floor_code: CREATE UNIQUE INDEX uq_space_units_floor_code ON public.space_units USING btree (floor_id, code)
+  rows: 11
+
+== tenants ==
+  id                   uuid                       null=NO
+  org_id               uuid                       null=NO
+  name                 character varying          null=NO
+  short_name           character varying          null=NO
+  status               character varying          null=NO default 'active'::character varying
+  created_at           timestamp with time zone   null=NO default now()
+  created_by           uuid                       null=YES
+  updated_at           timestamp with time zone   null=NO default now()
+  deleted_at           timestamp with time zone   null=YES
+  CONSTRAINT ck_tenants_status: CHECK (((status)::text = ANY ((ARRAY['active'::character varying, 'paused'::character varying, 'archived'::character varying])::text[])))
+  CONSTRAINT tenants_pkey: PRIMARY KEY (id)
+  CONSTRAINT uq_tenants_org_name: UNIQUE (org_id, name)
+  INDEX ix_tenants_org_id: CREATE INDEX ix_tenants_org_id ON public.tenants USING btree (org_id)
+  INDEX tenants_pkey: CREATE UNIQUE INDEX tenants_pkey ON public.tenants USING btree (id)
+  INDEX uq_tenants_org_name: CREATE UNIQUE INDEX uq_tenants_org_name ON public.tenants USING btree (org_id, name)
+  rows: 2
+
